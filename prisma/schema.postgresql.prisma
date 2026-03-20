@@ -1,0 +1,788 @@
+generator client {
+  provider   = "prisma-client-js"
+  output     = "../generated/prisma/postgresql"
+  engineType = "client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ReleaseType {
+  model
+  dataset
+  skill
+}
+
+enum SubmissionStatus {
+  draft
+  submitted
+  in_review
+  changes_requested
+  approved
+  rejected
+}
+
+enum UserRole {
+  reviewer
+  org_admin
+}
+
+enum ReportVisibility {
+  private
+  public
+}
+
+enum ReminderKind {
+  due_soon
+  overdue
+  escalated
+}
+
+enum NotificationLevel {
+  info
+  success
+  warning
+  critical
+}
+
+enum NotificationStatus {
+  unread
+  read
+  archived
+}
+
+enum BackgroundJobType {
+  reminder_sweep
+  artifact_reconcile
+  identity_provider_audit
+  audit_retention
+}
+
+enum BackgroundJobStatus {
+  queued
+  running
+  succeeded
+  failed
+  canceled
+}
+
+enum BackgroundJobAttemptOutcome {
+  succeeded
+  failed
+  timed_out
+  canceled
+  retried
+  stale_requeued
+  stale_failed
+}
+
+enum IdentityProviderKind {
+  mock_oidc
+  oidc
+  saml
+}
+
+enum WorkerStatus {
+  idle
+  running
+  offline
+}
+
+enum OrganizationInviteStatus {
+  pending
+  accepted
+  revoked
+}
+
+enum CatalogResourceType {
+  model
+  dataset
+  skill
+  organization
+}
+
+enum FollowTargetType {
+  model
+  dataset
+  skill
+  organization
+  collection
+  discussion
+}
+
+enum DeploymentDestinationKind {
+  ssh
+  docker_compose
+  systemd
+}
+
+enum DeploymentRunStatus {
+  queued
+  preparing
+  running
+  verifying
+  succeeded
+  failed
+  canceled
+  rollback_running
+  rolled_back
+}
+
+enum DeploymentHealthState {
+  unknown
+  healthy
+  degraded
+  unhealthy
+  drifted
+}
+
+enum DeploymentFailureCategory {
+  credentials_error
+  network_error
+  artifact_missing
+  env_invalid
+  remote_dependency_missing
+  bootstrap_failed
+  healthcheck_failed
+  verification_failed
+  canceled
+  rollback
+}
+
+enum ResourceVisibility {
+  private
+  public
+  unlisted
+}
+
+enum ResourceLifecycleStatus {
+  draft
+  in_review
+  published
+  archived
+  deprecated
+  takedown
+}
+
+enum ResourceVersionStatus {
+  draft
+  review_ready
+  approved
+  published
+  rejected
+  archived
+}
+
+model Organization {
+  id                String             @id @default(cuid())
+  slug              String             @unique
+  name              String
+  focus             String?
+  summary           String?
+  contactEmail      String?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  submissions       Submission[]
+  members           User[]
+  identityProviders IdentityProvider[]
+  notifications     Notification[]
+  backgroundJobs    BackgroundJob[]
+  jobWorkers        JobWorker[]
+  invites           OrganizationInvite[]
+  deploymentDestinations DeploymentDestination[]
+  deploymentRuns    DeploymentRun[]
+  auditEvents       AuditEvent[]
+  resources         Resource[]
+}
+
+model User {
+  id                      String                   @id @default(cuid())
+  email                   String                   @unique
+  name                    String
+  passwordHash            String
+  role                    UserRole
+  title                   String
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  organizationId          String?
+  organization            Organization?            @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  sessions                Session[]
+  assignmentsReceived     ReviewerAssignment[]     @relation("AssignmentReviewer")
+  assignmentsMade         ReviewerAssignment[]     @relation("AssignmentActor")
+  publishedReports        Submission[]             @relation("ReportPublisher")
+  uploadedArtifacts       SubmissionArtifact[]     @relation("ArtifactUploader")
+  remindersTriggered      AssignmentReminder[]     @relation("ReminderActor")
+  notifications           Notification[]
+  notificationPreferences NotificationPreference[]
+  oauthAccounts           OAuthAccount[]
+  jobsCreated             BackgroundJob[]          @relation("JobCreator")
+  jobsCanceled            BackgroundJob[]          @relation("JobCancellationActor")
+  organizationInvitesSent OrganizationInvite[]     @relation("OrganizationInviteActor")
+  collectionsOwned        Collection[]             @relation("CollectionOwner")
+  discussionThreadsStarted DiscussionThread[]      @relation("DiscussionAuthor")
+  discussionPostsAuthored DiscussionPost[]         @relation("DiscussionReplyAuthor")
+  follows                 Follow[]
+  deploymentDestinationsCreated DeploymentDestination[] @relation("DeploymentDestinationCreator")
+  deploymentRunsRequested DeploymentRun[] @relation("DeploymentRunRequester")
+  resourceVersionsCreated ResourceVersion[] @relation("ResourceVersionCreator")
+  auditEvents             AuditEvent[]              @relation("AuditActor")
+
+  @@index([role, organizationId])
+}
+
+model OrganizationInvite {
+  id             String                   @id @default(cuid())
+  token          String                   @unique
+  email          String
+  name           String?
+  title          String?
+  note           String?
+  status         OrganizationInviteStatus @default(pending)
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  organizationId String
+  organization   Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedById    String?
+  invitedBy      User?                    @relation("OrganizationInviteActor", fields: [invitedById], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status, createdAt])
+  @@index([email, createdAt])
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Submission {
+  id                   String               @id @default(cuid())
+  releaseType          ReleaseType
+  status               SubmissionStatus     @default(submitted)
+  reportVisibility     ReportVisibility     @default(private)
+  releaseName          String
+  slug                 String
+  summary              String
+  repositoryUrl        String
+  dataUrl              String
+  weightsUrl           String?
+  licenseCode          String
+  licenseData          String
+  licenseWeights       String?
+  reproducibilityNotes String
+  evidenceNotes        String?
+  submitterName        String
+  contactEmail         String
+  reviewStartedAt      DateTime?
+  reviewedAt           DateTime?
+  reportPublishedAt    DateTime?
+  reportPublisherId    String?
+  reportPublisher      User?                @relation("ReportPublisher", fields: [reportPublisherId], references: [id], onDelete: SetNull)
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  organizationId       String
+  organization         Organization         @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  publishedResourceVersion ResourceVersion? @relation("SubmissionPublication")
+  artifacts            SubmissionArtifact[]
+  reviewEvents         ReviewEvent[]
+  assignments          ReviewerAssignment[]
+  notifications        Notification[]
+
+  @@unique([organizationId, slug])
+  @@index([status, createdAt])
+  @@index([reportVisibility, updatedAt])
+}
+
+model SubmissionArtifact {
+  id           String     @id @default(cuid())
+  label        String
+  artifactType String
+  url          String
+  fileName     String?
+  mimeType     String?
+  sizeBytes    Int?
+  checksumSha256 String?
+  storagePath  String?
+  createdAt    DateTime   @default(now())
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  uploadedById String?
+  uploadedBy   User?      @relation("ArtifactUploader", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([submissionId])
+  @@index([uploadedById, createdAt])
+}
+
+model ReviewEvent {
+  id           String     @id @default(cuid())
+  actor        String
+  eventType    String
+  note         String
+  createdAt    DateTime   @default(now())
+  submissionId String
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId, createdAt])
+}
+
+model ReviewerAssignment {
+  id            String              @id @default(cuid())
+  reviewerId    String
+  reviewerName  String
+  reviewerEmail String?
+  reviewer      User                @relation("AssignmentReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  assignedById  String
+  assignedBy    User                @relation("AssignmentActor", fields: [assignedById], references: [id], onDelete: Cascade)
+  assignedAt    DateTime            @default(now())
+  dueAt         DateTime
+  completedAt   DateTime?
+  submissionId  String
+  submission    Submission          @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reminders     AssignmentReminder[]
+
+  @@unique([submissionId, reviewerId])
+  @@index([reviewerId, assignedAt])
+  @@index([submissionId, assignedAt])
+  @@index([dueAt])
+}
+
+model AssignmentReminder {
+  id           String             @id @default(cuid())
+  reminderKind ReminderKind
+  note         String
+  createdAt    DateTime           @default(now())
+  sentAt       DateTime?
+  assignmentId String
+  assignment   ReviewerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  actorId      String?
+  actor        User?              @relation("ReminderActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([assignmentId, createdAt])
+  @@index([reminderKind, createdAt])
+}
+
+model IdentityProvider {
+  id               String               @id @default(cuid())
+  slug             String               @unique
+  name             String
+  kind             IdentityProviderKind
+  summary          String?
+  buttonLabel      String?
+  discoveryUrl     String?
+  authorizationUrl String?
+  tokenUrl         String?
+  userInfoUrl      String?
+  clientId         String?
+  scopes           String?
+  enabled          Boolean              @default(true)
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+  organizationId   String?
+  organization     Organization?        @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  accounts         OAuthAccount[]
+
+  @@index([enabled, organizationId])
+}
+
+model OAuthAccount {
+  id                String           @id @default(cuid())
+  providerAccountId String
+  email             String
+  displayName       String
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  lastLoginAt       DateTime?
+  providerId        String
+  provider          IdentityProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, providerAccountId])
+  @@index([userId, createdAt])
+}
+
+model Notification {
+  id             String             @id @default(cuid())
+  title          String
+  body           String
+  level          NotificationLevel  @default(info)
+  status         NotificationStatus @default(unread)
+  eventType      String
+  actionUrl      String?
+  createdAt      DateTime           @default(now())
+  readAt         DateTime?
+  userId         String
+  user           User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submissionId   String?
+  submission     Submission?        @relation(fields: [submissionId], references: [id], onDelete: SetNull)
+  organizationId String?
+  organization   Organization?      @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, createdAt])
+  @@index([organizationId, createdAt])
+  @@index([submissionId, createdAt])
+}
+
+model NotificationPreference {
+  id           String   @id @default(cuid())
+  eventType    String
+  inAppEnabled Boolean  @default(true)
+  emailEnabled Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventType])
+  @@index([userId, updatedAt])
+}
+
+model BackgroundJob {
+  id                  String                      @id @default(cuid())
+  jobType             BackgroundJobType
+  status              BackgroundJobStatus         @default(queued)
+  scopeLabel          String?
+  payload             String?
+  resultSummary       String?
+  scheduledAt         DateTime                    @default(now())
+  startedAt           DateTime?
+  finishedAt          DateTime?
+  attempts            Int                         @default(0)
+  lastError           String?
+  cancelRequestedAt   DateTime?
+  cancellationReason  String?
+  canceledAt          DateTime?
+  canceledById        String?
+  canceledBy          User?                       @relation("JobCancellationActor", fields: [canceledById], references: [id], onDelete: SetNull)
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+  createdById         String?
+  createdBy           User?                       @relation("JobCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  organizationId      String?
+  organization        Organization?               @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  attemptHistory      BackgroundJobAttempt[]
+
+  @@index([status, scheduledAt])
+  @@index([organizationId, createdAt])
+  @@index([cancelRequestedAt, status])
+}
+
+model BackgroundJobAttempt {
+  id              String                      @id @default(cuid())
+  jobId           String
+  job             BackgroundJob               @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  attemptNumber   Int
+  outcome         BackgroundJobAttemptOutcome
+  summary         String?
+  errorSummary    String?
+  retryScheduledAt DateTime?
+  startedAt       DateTime
+  finishedAt      DateTime
+  durationMs      Int
+  createdAt       DateTime                    @default(now())
+
+  @@index([jobId, attemptNumber])
+  @@index([outcome, createdAt])
+}
+
+model JobWorker {
+  id             String        @id @default(cuid())
+  slug           String        @unique
+  label          String
+  status         WorkerStatus  @default(idle)
+  enabled        Boolean       @default(true)
+  scopeLabel     String?
+  lastHeartbeatAt DateTime?
+  lastRunAt      DateTime?
+  lastSummary    String?
+  lastError      String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([enabled, updatedAt])
+  @@index([organizationId, updatedAt])
+}
+
+model DeploymentDestination {
+  id                  String                    @id @default(cuid())
+  name                String
+  kind                DeploymentDestinationKind
+  host                String
+  sshPort             Int                       @default(22)
+  remoteUser          String?
+  remotePath          String
+  environment         String?
+  region              String?
+  gpuClass            String?
+  notes               String?
+  isPrimary           Boolean                   @default(false)
+  healthStatus        DeploymentHealthState     @default(unknown)
+  currentReleaseTitle String?
+  currentRunId        String?
+  lastHealthyRunId    String?
+  lastHealthyAt       DateTime?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+  organizationId String
+  organization   Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdById    String?
+  createdBy      User?                     @relation("DeploymentDestinationCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  deploymentRuns DeploymentRun[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId, kind, createdAt])
+  @@index([organizationId, isPrimary, updatedAt])
+}
+
+model DeploymentRun {
+  id                     String                    @id @default(cuid())
+  title                  String
+  status                 DeploymentRunStatus       @default(queued)
+  adapterLabel           String
+  stackApiPath           String
+  launchCommand          String
+  commandPreview         String?
+  summary                String?
+  logExcerpt             String?
+  modelSlug              String
+  modelPresetId          String
+  skillSlug              String?
+  skillPresetId          String?
+  destinationId          String?
+  destination            DeploymentDestination?    @relation(fields: [destinationId], references: [id], onDelete: SetNull)
+  destinationSnapshot    String?
+  currentStep            String?
+  failureCategory        DeploymentFailureCategory?
+  healthStatus           DeploymentHealthState     @default(unknown)
+  stepTimelineJson       String?
+  rollbackOfRunId        String?
+  requestedById          String?
+  requestedBy            User?                     @relation("DeploymentRunRequester", fields: [requestedById], references: [id], onDelete: SetNull)
+  organizationId         String
+  organization           Organization              @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  startedAt              DateTime?
+  finishedAt             DateTime?
+  lastHeartbeatAt        DateTime?
+
+  @@index([organizationId, status, updatedAt])
+  @@index([destinationId, updatedAt])
+  @@index([requestedById, createdAt])
+}
+
+model Resource {
+  id                        String                  @id @default(cuid())
+  slug                      String
+  resourceType              CatalogResourceType
+  visibility                ResourceVisibility      @default(private)
+  lifecycleStatus           ResourceLifecycleStatus @default(draft)
+  organizationId            String
+  organization              Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  currentPublishedVersionId String?
+  currentPublishedVersion   ResourceVersion?        @relation("CurrentPublishedVersion", fields: [currentPublishedVersionId], references: [id], onDelete: SetNull)
+  versions                  ResourceVersion[]       @relation("ResourceVersions")
+  createdAt                 DateTime                @default(now())
+  updatedAt                 DateTime                @updatedAt
+
+  @@unique([resourceType, slug])
+  @@index([organizationId, resourceType, updatedAt])
+  @@index([visibility, lifecycleStatus, updatedAt])
+}
+
+model ResourceVersion {
+  id                  String                @id @default(cuid())
+  resourceId          String
+  resource            Resource              @relation("ResourceVersions", fields: [resourceId], references: [id], onDelete: Cascade)
+  version             String
+  title               String
+  summary             String
+  description         String
+  changelog           String?
+  status              ResourceVersionStatus @default(draft)
+  createdById         String?
+  createdBy           User?                 @relation("ResourceVersionCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  sourceSubmissionId  String?               @unique
+  sourceSubmission    Submission?           @relation("SubmissionPublication", fields: [sourceSubmissionId], references: [id], onDelete: SetNull)
+  publishedAt         DateTime?
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  modelProfile        ModelVersionProfile?
+  datasetProfile      DatasetVersionProfile?
+  skillProfile        SkillVersionProfile?
+  currentForResources Resource[]            @relation("CurrentPublishedVersion")
+
+  @@unique([resourceId, version])
+  @@index([resourceId, status, updatedAt])
+  @@index([createdById, updatedAt])
+}
+
+model ModelVersionProfile {
+  id                  String          @id @default(cuid())
+  resourceVersionId   String          @unique
+  resourceVersion     ResourceVersion @relation(fields: [resourceVersionId], references: [id], onDelete: Cascade)
+  params              String
+  contextWindow       String
+  downloads           String
+  license             String
+  opennessTier        String
+  modalitiesJson      String
+  tasksJson           String
+  datasetsJson        String
+  regionsJson         String
+  highlightsJson      String
+  auditJson           String
+  evaluationsJson     String
+  trainingRecipeJson  String
+  governanceJson      String
+  artifactsJson       String
+}
+
+model DatasetVersionProfile {
+  id                 String          @id @default(cuid())
+  resourceVersionId  String          @unique
+  resourceVersion    ResourceVersion @relation(fields: [resourceVersionId], references: [id], onDelete: Cascade)
+  size               String
+  license            String
+  documentationScore Int
+  provenance         String
+  modalitiesJson     String
+  domainsJson        String
+  governanceJson     String
+}
+
+model SkillVersionProfile {
+  id                 String          @id @default(cuid())
+  resourceVersionId  String          @unique
+  resourceVersion    ResourceVersion @relation(fields: [resourceVersionId], references: [id], onDelete: Cascade)
+  installs           String
+  license            String
+  opennessTier       String
+  categoriesJson     String
+  runtimesJson       String
+  supportedModelsJson String
+  relatedDatasetsJson String
+  auditJson          String
+  quickstartJson     String
+  capabilitiesJson   String
+  governanceJson     String
+  artifactsJson      String
+  examplesJson       String
+}
+
+model Follow {
+  id         String           @id @default(cuid())
+  createdAt  DateTime         @default(now())
+  userId     String
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetType FollowTargetType
+  targetKey  String
+
+  @@unique([userId, targetType, targetKey])
+  @@index([userId, createdAt])
+  @@index([targetType, targetKey, createdAt])
+}
+
+model Collection {
+  id          String           @id @default(cuid())
+  slug        String           @unique
+  title       String
+  summary     String
+  description String?
+  isFeatured  Boolean          @default(false)
+  featuredAt  DateTime?
+  isPublic    Boolean          @default(true)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  ownerId     String
+  owner       User             @relation("CollectionOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  items       CollectionItem[]
+
+  @@index([isPublic, updatedAt])
+  @@index([isFeatured, featuredAt, updatedAt])
+  @@index([ownerId, updatedAt])
+}
+
+model CollectionItem {
+  id           String              @id @default(cuid())
+  note         String?
+  sortOrder    Int                 @default(0)
+  createdAt    DateTime            @default(now())
+  collectionId String
+  collection   Collection          @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  resourceType CatalogResourceType
+  resourceSlug String
+
+  @@unique([collectionId, resourceType, resourceSlug])
+  @@index([resourceType, resourceSlug, sortOrder])
+  @@index([collectionId, sortOrder])
+}
+
+model DiscussionThread {
+  id           String              @id @default(cuid())
+  title        String
+  body         String
+  resourceType CatalogResourceType
+  resourceSlug String
+  isPinned     Boolean             @default(false)
+  pinnedAt     DateTime?
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+  createdById  String
+  createdBy    User                @relation("DiscussionAuthor", fields: [createdById], references: [id], onDelete: Cascade)
+  posts        DiscussionPost[]
+
+  @@index([resourceType, resourceSlug, updatedAt])
+  @@index([isPinned, pinnedAt, updatedAt])
+  @@index([createdById, createdAt])
+}
+
+model DiscussionPost {
+  id        String           @id @default(cuid())
+  body      String
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+  threadId  String
+  thread    DiscussionThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  authorId  String
+  author    User             @relation("DiscussionReplyAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([authorId, createdAt])
+}
+
+model AuditEvent {
+  id             String        @id @default(cuid())
+  action         String
+  category       String
+  summary        String
+  targetType     String?
+  targetId       String?
+  targetLabel    String?
+  actorId        String?
+  actor          User?         @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  ipAddress      String?
+  userAgent      String?
+  requestId      String?
+  metadataJson   String?
+  createdAt      DateTime      @default(now())
+
+  @@index([createdAt])
+  @@index([requestId, createdAt])
+  @@index([action, createdAt])
+  @@index([category, createdAt])
+  @@index([actorId, createdAt])
+  @@index([organizationId, createdAt])
+}
